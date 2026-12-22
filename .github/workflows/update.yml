@@ -1,0 +1,26 @@
+name: Update stocks
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "30 14 * * 1-5"
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: raw
+          key: raw-${{ github.run_id }}
+          restore-keys: raw-
+      - run: python3 convert.py
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+      - uses: actions/deploy-pages@v4
