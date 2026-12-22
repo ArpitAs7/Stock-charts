@@ -1,0 +1,10 @@
+name: Test NSE download
+on: workflow_dispatch
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          curl -fL --max-time 60 -A "Mozilla/5.0" -o bhav.zip \
+          https://nsearchives.nseindia.com/content/cm/BhavCopy_NSE_CM_0_0_0_20261222_F_0000.csv.zip
+          unzip -p bhav.zip | head -5
