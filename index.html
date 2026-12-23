@@ -13,7 +13,7 @@ button{background:none;border:0;color:inherit;font:inherit;padding:6px 10px;bord
 button[aria-pressed=true]{background:var(--panel);color:var(--accent)}
 select{font:inherit;background:var(--panel);color:var(--fg);border:0;border-radius:4px;padding:6px}
 #info{font-size:.8rem;min-height:2.4em;margin:0}
-svg{display:block;width:100%;touch-action:pan-y}
+svg{display:block;width:100%;touch-action:none;user-select:none}
 text{fill:var(--muted);font-size:11px}
 input{width:100%;box-sizing:border-box;padding:10px;font:inherit;background:var(--panel);color:inherit;border:0;border-radius:6px;margin-bottom:8px}
 input[type=color]{width:44px;height:32px;padding:2px;margin:0}
@@ -59,100 +59,198 @@ function show(b) {
   $('info').textContent = b ? `${b.date}  O ${b.o}  H ${b.h}  L ${b.l}  C ${b.c}  Vol ${b.v.toLocaleString('en-IN')}` : 'No prices to show.';
 }
 
+let span = 0, off = 0, geo = null, gesture = null, draft = null;
+const pointers = new Map();
+const clamp = (v,a,b) => Math.max(a, Math.min(b, v));
+const gapMs = () => interval === 'M' ? 30*864e5 : interval === 'W' ? 7*864e5 : 1.45*864e5;
+function indexOf(t, times) {
+  const n = times.length, i = times.findIndex(v => v >= t);
+  if (i === 0) return (t - times[0]) / gapMs();
+  if (i < 0) return n-1 + (t - times[n-1]) / gapMs();
+  return i-1 + (t - times[i-1]) / (times[i] - times[i-1]);
+}
+function timeAt(f, times) {
+  const n = times.length, i = Math.floor(f);
+  if (f < 0) return times[0] + f*gapMs();
+  if (i >= n-1) return times[n-1] + (f-n+1)*gapMs();
+  return times[i] + (f-i)*(times[i+1]-times[i]);
+}
+
 function draw() {
-  bars = candles();
+  const all = candles();
+  const len = all.length, size = span ? clamp(Math.round(span), Math.min(10,len), len) : len;
+  off = clamp(off, 0, len-size);
+  const start = len - size - Math.round(off);
+  bars = all.slice(start, start+size);
   $('title').textContent = symbol + ' · NSE';
   const W = $('chart').clientWidth || 360, H = 380, R = W - 52;
   $('chart').setAttribute('viewBox', `0 0 ${W} ${H}`);
+  geo = null;
+  if (!len) { $('chart').innerHTML = ''; return show(); }
+  const lo = Math.min(...bars.map(b => b.l))*0.99, hi = Math.max(...bars.map(b => b.h))*1.01;
+  const vmax = Math.max(...bars.map(b => b.v)) || 1;
+  const y = p => 280 - (p-lo)/(hi-lo)*270;
+  const step = R / Math.max(size, 12), w = Math.max(1, step*0.7);
+  const times = all.map(b => Date.parse(b.date));
+  const X = t => step*(indexOf(t, times) - start + 0.5);
+  const hits = [];
   let s = '';
-  if (bars.length) {
-    const lo = Math.min(...bars.map(b => b.l))*0.99, hi = Math.max(...bars.map(b => b.h))*1.01;
-    const vmax = Math.max(...bars.map(b => b.v)) || 1;
-    const y = p => 280 - (p-lo)/(hi-lo)*270;
-    const step = R / Math.max(bars.length, 12), w = Math.max(1, step*0.7);
-    for (let i = 0; i <= 4; i++) {
-      const p = lo + (hi-lo)*i/4;
-      s += `<line x1="0" x2="${R}" y1="${y(p)}" y2="${y(p)}" stroke="var(--grid)"/><text x="${R+6}" y="${y(p)+4}">${p.toFixed(1)}</text>`;
-    }
-    bars.forEach((b,i) => {
-      const x = step*(i+0.5), color = b.c >= b.o ? 'var(--up)' : 'var(--down)', vh = b.v/vmax*60;
-      s += `<line x1="${x}" x2="${x}" y1="${y(b.h)}" y2="${y(b.l)}" stroke="${color}"/><rect x="${x-w/2}" y="${y(Math.max(b.o,b.c))}" width="${w}" height="${Math.max(1, Math.abs(y(b.o)-y(b.c)))}" fill="${color}"/><rect x="${x-w/2}" y="${360-vh}" width="${w}" height="${vh}" fill="${color}" opacity=".5"/>`;
-    });
-    s += `<text x="0" y="376">${bars[0].date}</text><text x="${step*bars.length}" y="376" text-anchor="end">${bars[bars.length-1].date}</text><line id="cross" y1="0" y2="360" stroke="#787b86" stroke-dasharray="4" visibility="hidden"/>`;
-    $('chart').onpointermove = $('chart').onpointerdown = e => {
-      const box = $('chart').getBoundingClientRect();
-      const i = Math.max(0, Math.min(bars.length-1, Math.floor((e.clientX-box.left)/box.width*W/step)));
-      for (const a of ['x1','x2']) $('cross').setAttribute(a, step*(i+0.5));
-      $('cross').setAttribute('visibility','visible');
-      show(bars[i]);
-    };
-    const n = bars.length, times = bars.map(b => Date.parse(b.date));
-    const gap = interval === 'M' ? 30*864e5 : interval === 'W' ? 7*864e5 : 1.45*864e5;
-    const X = t => {
-      let i = times.findIndex(v => v >= t);
-      if (t < times[0]) i = (t - times[0]) / gap;
-      else if (i < 0) i = n-1;
-      return step*(i+0.5);
-    };
-    const hits = [];
-    s += `<svg width="${R}" height="360">`;
-    drawings.forEach((d, i) => {
-      const [p, q] = d.pts, sel = i === selected;
-      const line = (x1,y1,x2,y2) => {
-        hits.push({i,x1,y1,x2,y2});
-        s += `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${d.c}" stroke-width="${sel ? +d.w+2 : d.w}" stroke-dasharray="${d.dash}"/>`;
-      };
-      const x1 = X(p.t), y1 = y(p.p), x2 = q && X(q.t), y2 = q && y(q.p);
-      if (d.k === 'h') line(0,y1,R,y1);
-      else if (d.k === 'v') line(x1,0,x1,360);
-      else if (d.k === 't') line(x1,y1,x2,y2);
-      else if (d.k === 'r') {
-        const f = x2 === x1 ? 1 : Math.max(1, ((x2 > x1 ? R : 0) - x1) / (x2-x1));
-        line(x1,y1,x1+(x2-x1)*f,y1+(y2-y1)*f);
-      }
-      else if (d.k === 'b') { line(x1,y1,x2,y1); line(x2,y1,x2,y2); line(x2,y2,x1,y2); line(x1,y2,x1,y1); }
-      else for (const r of [0,.236,.382,.5,.618,.786,1]) {
-        const price = q.p + (p.p-q.p)*r;
-        line(Math.min(x1,x2),y(price),R,y(price));
-        s += `<text x="${Math.max(0, Math.min(x1,x2))}" y="${y(price)-2}">${r} (${price.toFixed(1)})</text>`;
-      }
-      if (sel) for (const [cx,cy] of d.k === 'h' ? [[R/2,y1]] : d.k === 'v' ? [[x1,140]] : [[x1,y1],[x2,y2]])
-        s += `<circle cx="${cx}" cy="${cy}" r="5" fill="var(--bg)" stroke="${d.c}" stroke-width="2"/>`;
-    });
-    if (first) s += `<circle cx="${X(first.t)}" cy="${y(first.p)}" r="4" fill="var(--accent)"/>`;
-    s += '</svg>';
-    const move = $('chart').onpointermove;
-    $('chart').onpointerdown = e => {
-      move(e);
-      const box = $('chart').getBoundingClientRect();
-      const px = (e.clientX-box.left)/box.width*W, py = (e.clientY-box.top)/box.height*H;
-      if (px > R || py > 285) return;
-      if (!tool) {
-        let best = 14, found = -1;
-        for (const g of hits) {
-          const dx = g.x2-g.x1, dy = g.y2-g.y1;
-          const u = Math.max(0, Math.min(1, ((px-g.x1)*dx + (py-g.y1)*dy) / (dx*dx+dy*dy || 1)));
-          const dist = Math.hypot(px-g.x1-u*dx, py-g.y1-u*dy);
-          if (dist < best) { best = dist; found = g.i; }
-        }
-        if (found !== selected) {
-          selected = found;
-          if (found >= 0) for (const [id, k] of [['color','c'],['width','w'],['dash','dash']]) $(id).value = drawings[found][k];
-          draw();
-        }
-        return;
-      }
-      const i = Math.max(0, Math.min(n-1, Math.floor(px/step)));
-      const point = {t: times[i], p: lo + (280-py)/270*(hi-lo)};
-      const add = pts => drawings.push({k: tool, pts, c: $('color').value, w: $('width').value, dash: $('dash').value});
-      if (tool === 'h' || tool === 'v') add([point]);
-      else if (!first) first = point;
-      else { add([first, point]); first = null; }
-      store(); draw();
-    };
+  for (let i = 0; i <= 4; i++) {
+    const p = lo + (hi-lo)*i/4;
+    s += `<line x1="0" x2="${R}" y1="${y(p)}" y2="${y(p)}" stroke="var(--grid)"/><text x="${R+6}" y="${y(p)+4}">${p.toFixed(1)}</text>`;
   }
-  $('chart').innerHTML = s;
-  show(bars[bars.length-1]);
+  bars.forEach((b,i) => {
+    const x = step*(i+0.5), color = b.c >= b.o ? 'var(--up)' : 'var(--down)', vh = b.v/vmax*60;
+    s += `<line x1="${x}" x2="${x}" y1="${y(b.h)}" y2="${y(b.l)}" stroke="${color}"/><rect x="${x-w/2}" y="${y(Math.max(b.o,b.c))}" width="${w}" height="${Math.max(1, Math.abs(y(b.o)-y(b.c)))}" fill="${color}"/><rect x="${x-w/2}" y="${360-vh}" width="${w}" height="${vh}" fill="${color}" opacity=".5"/>`;
+  });
+  s += `<text x="0" y="376">${bars[0].date}</text><text x="${R}" y="376" text-anchor="end">${bars[size-1].date}</text><svg width="${R}" height="360">`;
+  (draft ? [...drawings, draft] : drawings).forEach((d, i) => {
+    const [p, q] = d.pts, sel = i === selected;
+    const line = (x1,y1,x2,y2) => {
+      hits.push({i,x1,y1,x2,y2});
+      s += `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${d.c}" stroke-width="${sel ? +d.w+2 : d.w}" stroke-dasharray="${d.dash}" stroke-linecap="round"/>`;
+    };
+    const x1 = X(p.t), y1 = y(p.p), x2 = q && X(q.t), y2 = q && y(q.p);
+    if (d.k === 'h') line(0,y1,R,y1);
+    else if (d.k === 'v') line(x1,0,x1,360);
+    else if (d.k === 'p') d.pts.slice(1).forEach((b,j) => line(X(d.pts[j].t), y(d.pts[j].p), X(b.t), y(b.p)));
+    else if (d.k === 't') line(x1,y1,x2,y2);
+    else if (d.k === 'r') {
+      const f = x2 === x1 ? 1 : Math.max(1, ((x2 > x1 ? R : 0) - x1) / (x2-x1));
+      line(x1,y1,x1+(x2-x1)*f,y1+(y2-y1)*f);
+    }
+    else if (d.k === 'b') { line(x1,y1,x2,y1); line(x2,y1,x2,y2); line(x2,y2,x1,y2); line(x1,y2,x1,y1); }
+    else for (const r of [0,.236,.382,.5,.618,.786,1]) {
+      const price = q.p + (p.p-q.p)*r;
+      line(Math.min(x1,x2),y(price),R,y(price));
+      s += `<text x="${Math.max(0, Math.min(x1,x2))}" y="${y(price)-2}">${r} (${price.toFixed(1)})</text>`;
+    }
+    if (sel && d.k !== 'p') for (const [cx,cy] of d.k === 'h' ? [[R/2,y1]] : d.k === 'v' ? [[x1,140]] : [[x1,y1],[x2,y2]])
+      s += `<circle cx="${cx}" cy="${cy}" r="6" fill="var(--bg)" stroke="${d.c}" stroke-width="2"/>`;
+  });
+  if (first) s += `<circle cx="${X(first.t)}" cy="${y(first.p)}" r="4" fill="var(--accent)"/>`;
+  $('chart').innerHTML = s + '</svg>';
+  geo = {W, H, R, step, start, size, len, lo, hi, times, hits};
+  show(bars[size-1]);
+}
+
+function at(e) {
+  const box = $('chart').getBoundingClientRect();
+  return {x: (e.clientX-box.left)/box.width*geo.W, y: (e.clientY-box.top)/box.height*geo.H};
+}
+const toPoint = q => ({t: timeAt(q.x/geo.step - 0.5 + geo.start, geo.times), p: geo.lo + (280-q.y)/270*(geo.hi-geo.lo)});
+const make = (k, pts) => ({k, pts, c: $('color').value, w: $('width').value, dash: $('dash').value});
+function hit(q) {
+  let best = 22, found = -1;
+  for (const g of geo.hits) {
+    const dx = g.x2-g.x1, dy = g.y2-g.y1;
+    const u = clamp(((q.x-g.x1)*dx + (q.y-g.y1)*dy) / (dx*dx+dy*dy || 1), 0, 1);
+    const dist = Math.hypot(q.x-g.x1-u*dx, q.y-g.y1-u*dy);
+    if (dist < best) { best = dist; found = g.i; }
+  }
+  return found;
+}
+function inspect(q) {
+  show(bars[clamp(Math.floor(q.x/geo.step), 0, bars.length-1)]);
+}
+
+$('chart').onpointerdown = e => {
+  if (!geo) return;
+  try { $('chart').setPointerCapture(e.pointerId); } catch {}
+  const q = at(e);
+  pointers.set(e.pointerId, q);
+  if (pointers.size === 2) {
+    const [a,b] = [...pointers.values()];
+    draft = null;
+    gesture = {type: 'pinch', d: Math.hypot(a.x-b.x, a.y-b.y) || 1, size: geo.size, anchor: geo.start + (a.x+b.x)/2/geo.step};
+    return draw();
+  }
+  if (pointers.size > 2 || q.x > geo.R) return;
+  if (!tool) {
+    selected = hit(q);
+    if (selected >= 0) {
+      const d = drawings[selected];
+      for (const [id, k] of [['color','c'],['width','w'],['dash','dash']]) $(id).value = d[k];
+      gesture = {type: 'move', q, pts: d.pts.map(p => ({...p}))};
+    } else gesture = {type: 'pan', q, off, step: geo.step};
+    draw();
+    inspect(q);
+  } else {
+    gesture = {type: 'draw', q, a: toPoint(q), moved: false};
+    if (tool === 'p') draft = make('p', [gesture.a]);
+  }
+};
+
+$('chart').onpointermove = e => {
+  if (!geo) return;
+  const q = at(e);
+  if (!pointers.has(e.pointerId)) return inspect(q);
+  pointers.set(e.pointerId, q);
+  const g = gesture;
+  if (!g) return;
+  if (g.type === 'pinch') {
+    if (pointers.size < 2) return;
+    const [a,b] = [...pointers.values()];
+    span = clamp(g.size * g.d / (Math.hypot(a.x-b.x, a.y-b.y) || 1), Math.min(10,geo.len), geo.len);
+    const size = Math.round(span);
+    const start = g.anchor - (a.x+b.x)/2 / (geo.R / Math.max(size,12));
+    off = geo.len - size - start;
+    draw();
+  } else if (g.type === 'pan') {
+    off = g.off + (q.x-g.q.x)/g.step;
+    draw();
+    inspect(q);
+  } else if (g.type === 'move') {
+    const shift = (q.x-g.q.x)/geo.step, price = -(q.y-g.q.y)/270*(geo.hi-geo.lo);
+    drawings[selected].pts = g.pts.map(p => ({t: timeAt(indexOf(p.t, geo.times) + shift, geo.times), p: p.p + price}));
+    draw();
+  } else {
+    if (Math.hypot(q.x-g.q.x, q.y-g.q.y) > 8) g.moved = true;
+    if (tool === 'p') draft.pts.push(toPoint(q));
+    else if (g.moved && !'hv'.includes(tool)) draft = make(tool, [first || g.a, toPoint(q)]);
+    else return;
+    draw();
+  }
+};
+
+$('chart').onpointerup = $('chart').onpointercancel = e => {
+  const g = gesture, q = geo && at(e);
+  if (!pointers.delete(e.pointerId) || !g) return;
+  if (g.type === 'pinch') { if (!pointers.size) gesture = null; return; }
+  gesture = null;
+  if (e.type === 'pointercancel') { draft = null; return draw(); }
+  if (g.type === 'move') return store();
+  if (g.type !== 'draw') return;
+  if (tool === 'p') { if (draft.pts.length > 1) drawings.push(draft); }
+  else if (tool === 'h' || tool === 'v') drawings.push(make(tool, [toPoint(q)]));
+  else if (g.moved || first) { drawings.push(make(tool, [first || g.a, toPoint(q)])); first = null; }
+  else first = g.a;
+  draft = null;
+  store(); draw();
+};
+
+function saveImage() {
+  if (!geo) return;
+  const keep = selected;
+  selected = -1; draw();
+  const css = getComputedStyle(document.documentElement);
+  const color = n => css.getPropertyValue('--'+n).trim();
+  const body = $('chart').innerHTML.replace(/var\(--(\w+)\)/g, (m,n) => color(n));
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${geo.W*3}" height="${(geo.H+24)*3}" viewBox="0 -24 ${geo.W} ${geo.H+24}"><style>text{fill:${color('muted')};font:11px sans-serif}</style><rect y="-24" width="100%" height="100%" fill="${color('bg')}"/><text x="4" y="-8">${symbol.replace(/&/g,'&amp;')} · NSE</text>${body}</svg>`;
+  selected = keep; draw();
+  const img = new Image();
+  img.onload = () => {
+    const c = document.createElement('canvas');
+    c.width = img.width; c.height = img.height;
+    c.getContext('2d').drawImage(img, 0, 0);
+    c.toBlob(blob => {
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = symbol + '-chart.png';
+      a.click();
+    });
+  };
+  img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
 }
 
 function buttons(id, list, current, pick) {
@@ -166,20 +264,22 @@ function buttons(id, list, current, pick) {
   }
 }
 function controls() {
-  buttons('tools', [['Cursor',''],['Trend','t'],['Ray','r'],['H-line','h'],['V-line','v'],['Box','b'],['Fib','f'],['Delete','x'],['Undo','u'],['Clear all','c']], tool, v => {
+  buttons('tools', [['Select',''],['Pen','p'],['Trend','t'],['Ray','r'],['H-line','h'],['V-line','v'],['Box','b'],['Fib','f'],['Delete','x'],['Undo','u'],['Clear all','c'],['Reset zoom','z'],['Save image','s']], tool, v => {
+    if (v === 's') return saveImage();
+    if (v === 'z') { span = 0; off = 0; return; }
     if (v === 'x') {
       if (selected >= 0) drawings.splice(selected, 1);
-      else $('info').textContent = 'Use Cursor and tap a line first.';
+      else $('info').textContent = 'Use Select and tap a line first.';
     }
     else if (v === 'u') { if (first) first = null; else drawings.pop(); }
     else if (v === 'c') { drawings = []; first = null; }
     else { tool = v; first = null; }
     selected = -1;
     store();
-    $('chart').style.touchAction = tool ? 'none' : 'pan-y';
+    
   });
-  buttons('intervals', [['1D','D'],['1W','W'],['1M','M']], interval, v => interval = v);
-  buttons('ranges', [['1M',1],['3M',3],['6M',6],['1Y',12],['All',0]], months, v => months = v);
+  buttons('intervals', [['1D','D'],['1W','W'],['1M','M']], interval, v => { interval = v; span = 0; off = 0; });
+  buttons('ranges', [['1M',1],['3M',3],['6M',6],['1Y',12],['All',0]], months, v => { months = v; span = 0; off = 0; });
 }
 
 let symbols = [], tool = '', first = null;
@@ -193,7 +293,7 @@ async function load(name) {
     if (!res.ok) throw new Error();
     data = await res.json();
     symbol = name;
-    drawings = stored(); first = null; selected = -1;
+    drawings = stored(); first = null; selected = -1; span = 0; off = 0; span = 0; off = 0;
     draw();
   } catch { $('info').textContent = 'Could not load ' + name + '. Try again.'; }
 }
