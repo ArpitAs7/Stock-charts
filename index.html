@@ -24,6 +24,7 @@ input[type=color]{width:44px;height:32px;padding:2px;margin:0}
 <h1 id="title"></h1>
 <div class="bar" id="intervals"></div>
 <div class="bar" id="tools"></div>
+<div class="bar" id="ind"></div>
 <div class="bar">
 <select id="theme" aria-label="Theme"><option>Dark</option><option>Light</option><option>Black</option><option>Ocean</option></select>
 <input type="color" id="color" value="#5b8cff" aria-label="Line colour">
@@ -76,6 +77,38 @@ function timeAt(f, times) {
   return times[i] + (f-i)*(times[i+1]-times[i]);
 }
 
+const active = new Set();
+const sma = (v,n) => v.map((_,i) => i < n-1 ? null : v.slice(i-n+1,i+1).reduce((a,b) => a+b, 0)/n);
+function ema(v,n) {
+  let e = null, seen = [];
+  return v.map(x => {
+    if (x === null) return null;
+    if (e !== null) return e += (x-e)*2/(n+1);
+    seen.push(x);
+    return seen.length === n ? e = seen.reduce((a,b) => a+b, 0)/n : null;
+  });
+}
+function rsi(v,n=14) {
+  let up = 0, dn = 0;
+  return v.map((x,i) => {
+    if (!i) return null;
+    const d = x-v[i-1], k = Math.min(i,n);
+    up += (Math.max(d,0)-up)/k; dn += (Math.max(-d,0)-dn)/k;
+    return i < n ? null : up+dn ? 100*up/(up+dn) : 50;
+  });
+}
+const path = (v,X,Y,color) => `<polyline fill="none" stroke="${color}" stroke-width="1.3" points="${v.map((p,i) => p === null ? '' : X(i)+','+Y(p)).join(' ')}"/>`;
+function indicatorButtons() {
+  $('ind').innerHTML = '';
+  for (const name of ['SMA 20','EMA 50','Bollinger','RSI','MACD']) {
+    const b = document.createElement('button');
+    b.textContent = name;
+    b.setAttribute('aria-pressed', active.has(name));
+    b.onclick = () => { active.has(name) ? active.delete(name) : active.add(name); indicatorButtons(); draw(); };
+    $('ind').appendChild(b);
+  }
+}
+
 function draw() {
   const all = candles();
   const len = all.length, size = span ? clamp(Math.round(span), Math.min(10,len), len) : len;
@@ -83,7 +116,7 @@ function draw() {
   const start = len - size - Math.round(off);
   bars = all.slice(start, start+size);
   $('title').textContent = symbol + ' · NSE';
-  const W = $('chart').clientWidth || 360, H = 380, R = W - 52;
+  const W = $('chart').clientWidth || 360, H = 380 + 90*['RSI','MACD'].filter(n => active.has(n)).length, R = W - 52;
   $('chart').setAttribute('viewBox', `0 0 ${W} ${H}`);
   geo = null;
   if (!len) { $('chart').innerHTML = ''; return show(); }
@@ -103,6 +136,33 @@ function draw() {
     const x = step*(i+0.5), color = b.c >= b.o ? 'var(--up)' : 'var(--down)', vh = b.v/vmax*60;
     s += `<line x1="${x}" x2="${x}" y1="${y(b.h)}" y2="${y(b.l)}" stroke="${color}"/><rect x="${x-w/2}" y="${y(Math.max(b.o,b.c))}" width="${w}" height="${Math.max(1, Math.abs(y(b.o)-y(b.c)))}" fill="${color}"/><rect x="${x-w/2}" y="${360-vh}" width="${w}" height="${vh}" fill="${color}" opacity=".5"/>`;
   });
+  const keep = months; months = 0;
+  const full = candles(); months = keep;
+  const closes = full.map(b => b.c), from = full.length - len + start;
+  const cut = v => v.slice(from, from+size), cx = i => step*(i+0.5);
+  let over = '';
+  if (active.has('SMA 20')) over += path(cut(sma(closes,20)), cx, y, '#ffb300');
+  if (active.has('EMA 50')) over += path(cut(ema(closes,50)), cx, y, '#ab47bc');
+  if (active.has('Bollinger')) {
+    const mid = sma(closes,20);
+    for (const k of [-2,2]) over += path(cut(mid.map((m,i) => m === null ? null : m + k*Math.sqrt(closes.slice(i-19,i+1).reduce((a,c) => a+(c-m)**2, 0)/20))), cx, y, '#29b6f6');
+  }
+  s += `<svg width="${R}" height="290">${over}</svg>`;
+  let top = 380;
+  const panel = (label, series, min, max) => {
+    const py = p => top+82 - (p-min)/(max-min || 1)*66;
+    s += `<line x1="0" x2="${W}" y1="${top}" y2="${top}" stroke="var(--grid)"/><text x="0" y="${top+12}">${label}</text><text x="${R+6}" y="${py(max)+4}">${max.toFixed(0)}</text><text x="${R+6}" y="${py(min)+4}">${min.toFixed(0)}</text>`;
+    for (const [v,color] of series) s += path(v, cx, py, color);
+    top += 90;
+  };
+  const last = v => v[v.length-1] === null || !v.length ? 'needs more data' : v[v.length-1].toFixed(2);
+  if (active.has('RSI')) { const v = cut(rsi(closes)); panel('RSI 14: ' + last(v), [[v,'#ab47bc']], 0, 100); }
+  if (active.has('MACD')) {
+    const fast = ema(closes,12), slow = ema(closes,26);
+    const macd = closes.map((_,i) => slow[i] === null ? null : fast[i]-slow[i]);
+    const a = cut(macd), b = cut(ema(macd,9)), nums = [...a,...b].filter(n => n !== null);
+    panel('MACD 12 26 9: ' + last(a), [[a,'#2962ff'],[b,'#ff6d00']], Math.min(0,...nums), Math.max(0,...nums));
+  }
   s += `<text x="0" y="376">${bars[0].date}</text><text x="${R}" y="376" text-anchor="end">${bars[size-1].date}</text><svg width="${R}" height="360">`;
   (draft ? [...drawings, draft] : drawings).forEach((d, i) => {
     const [p, q] = d.pts, sel = i === selected;
@@ -328,6 +388,7 @@ for (const [id, k] of [['color','c'],['width','w'],['dash','dash']]) $(id).oncha
 let savedTheme = 'Dark';
 try { savedTheme = localStorage.getItem('theme') || 'Dark'; } catch {}
 setTheme(savedTheme);
+indicatorButtons();
 window.onresize = draw;
 controls();
 draw();
