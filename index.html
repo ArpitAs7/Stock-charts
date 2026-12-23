@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;700&display=swap">
 <title>Stock chart</title>
 <style>
 :root{--bg:#131722;--fg:#d1d4dc;--panel:#2a2e39;--grid:#2a2e39;--accent:#5b8cff;--up:#26a69a;--down:#ef5350;--muted:#9598a1}
@@ -17,16 +18,29 @@ svg{display:block;width:100%;touch-action:none;user-select:none}
 text{fill:var(--muted);font-size:11px}
 input{width:100%;box-sizing:border-box;padding:10px;font:inherit;background:var(--panel);color:inherit;border:0;border-radius:6px;margin-bottom:8px}
 input[type=color]{width:44px;height:32px;padding:2px;margin:0}
+body{font:13px 'IBM Plex Mono',Consolas,'Roboto Mono',monospace;padding:8px}
+h1{background:var(--accent);color:var(--bg);padding:6px 8px;font-size:14px;text-transform:uppercase}
+button,select,input,#search{font-family:inherit;border-radius:0!important}
+button,select{border:1px solid var(--grid);background:var(--panel);color:var(--fg);padding:5px 8px;font-size:12px;text-transform:uppercase}
+input#search{border:1px solid var(--accent);background:var(--bg);color:var(--fg);text-transform:uppercase}
+button[aria-pressed=true]{background:var(--accent);color:var(--bg);font-weight:700}
+.bar{gap:2px;margin:4px 0}
+#info{border-top:1px solid var(--grid);border-bottom:1px solid var(--grid);padding:4px 0;font-size:11px}
+svg{border:1px solid var(--grid);box-sizing:border-box}
+svg svg{border:0}
+text{font-family:inherit}
 </style>
 </head>
 <body>
 <input id="search" list="list" placeholder="Search symbol, e.g. AFCONS" autocapitalize="characters"><datalist id="list"></datalist>
 <h1 id="title"></h1>
+<div class="bar" id="indices"></div>
+<div class="bar"><select id="sector" aria-label="Sector and other indices"><option value="">All indices ▾</option></select></div>
 <div class="bar" id="intervals"></div>
 <div class="bar" id="tools"></div>
 <div class="bar" id="ind"></div>
 <div class="bar">
-<select id="theme" aria-label="Theme"><option>Dark</option><option>Light</option><option>Black</option><option>Ocean</option></select>
+<select id="theme" aria-label="Theme"><option>Terminal</option><option>Dark</option><option>Light</option><option>Black</option><option>Ocean</option></select>
 <input type="color" id="color" value="#5b8cff" aria-label="Line colour">
 <select id="width" aria-label="Line width"><option value="1">Thin</option><option value="2" selected>Medium</option><option value="4">Thick</option></select>
 <select id="dash" aria-label="Line style"><option value="">Solid</option><option value="8 5">Dashed</option><option value="2 4">Dotted</option></select>
@@ -115,7 +129,7 @@ function draw() {
   off = clamp(off, 0, len-size);
   const start = len - size - Math.round(off);
   bars = all.slice(start, start+size);
-  $('title').textContent = symbol + ' · NSE';
+  $('title').textContent = symbol + (symbol === 'SENSEX' ? ' · BSE' : ' · NSE');
   const W = $('chart').clientWidth || 360, H = 380 + 90*['RSI','MACD'].filter(n => active.has(n)).length, R = W - 52;
   $('chart').setAttribute('viewBox', `0 0 ${W} ${H}`);
   geo = null;
@@ -296,7 +310,18 @@ function saveImage() {
   const css = getComputedStyle(document.documentElement);
   const color = n => css.getPropertyValue('--'+n).trim();
   const body = $('chart').innerHTML.replace(/var\(--(\w+)\)/g, (m,n) => color(n));
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${geo.W*3}" height="${(geo.H+24)*3}" viewBox="0 -24 ${geo.W} ${geo.H+24}"><style>text{fill:${color('muted')};font:11px sans-serif}</style><rect y="-24" width="100%" height="100%" fill="${color('bg')}"/><text x="4" y="-8">${symbol.replace(/&/g,'&amp;')} · NSE</text>${body}</svg>`;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${geo.W*3}" height="${(geo.H+24)*3}" viewBox="0 -24 ${geo.W} ${geo.H+24}"><style>text{fill:${color('muted')};font:11px monospace}body{font:13px 'IBM Plex Mono',Consolas,'Roboto Mono',monospace;padding:8px}
+h1{background:var(--accent);color:var(--bg);padding:6px 8px;font-size:14px;text-transform:uppercase}
+button,select,input,#search{font-family:inherit;border-radius:0!important}
+button,select{border:1px solid var(--grid);background:var(--panel);color:var(--fg);padding:5px 8px;font-size:12px;text-transform:uppercase}
+input#search{border:1px solid var(--accent);background:var(--bg);color:var(--fg);text-transform:uppercase}
+button[aria-pressed=true]{background:var(--accent);color:var(--bg);font-weight:700}
+.bar{gap:2px;margin:4px 0}
+#info{border-top:1px solid var(--grid);border-bottom:1px solid var(--grid);padding:4px 0;font-size:11px}
+svg{border:1px solid var(--grid);box-sizing:border-box}
+svg svg{border:0}
+text{font-family:inherit}
+</style><rect y="-24" width="100%" height="100%" fill="${color('bg')}"/><text x="4" y="-8">${symbol.replace(/&/g,'&amp;')} · NSE</text>${body}</svg>`;
   selected = keep; draw();
   const img = new Image();
   img.onload = () => {
@@ -365,19 +390,36 @@ $('search').onchange = e => {
 fetch('symbols.json').then(r => r.json()).then(list => {
   symbols = list;
   for (const s of list) $('list').appendChild(new Option(s));
+  for (const s of ['NIFTY 50','SENSEX','NIFTY BANK','NIFTY IT','NIFTY AUTO','NIFTY PHARMA','NIFTY FMCG','NIFTY METAL']) {
+    if (!list.includes(s)) continue;
+    const b = document.createElement('button');
+    b.textContent = s;
+    b.onclick = () => load(s);
+    $('indices').appendChild(b);
+  }
+  const sectors = ['AUTO','BANK','CHEMICALS','CONSUMER DURABLES','FINANCIAL SERVICES','FINANCIAL SERVICES 25-50','FINANCIAL SERVICES EX-BANK','FMCG','HEALTHCARE INDEX','IT','MEDIA','METAL','OIL & GAS','PHARMA','PRIVATE BANK','PSU BANK','REALTY','MIDSMALL FINANCIAL SERVICES','MIDSMALL HEALTHCARE','MIDSMALL IT & TELECOM'].map(n => 'NIFTY ' + n);
+  const indices = list.filter(s => s.includes(' ') || s === 'SENSEX');
+  for (const [label, names] of [['Sectoral', indices.filter(s => sectors.includes(s))], ['Other indices', indices.filter(s => !sectors.includes(s))]]) {
+    const group = document.createElement('optgroup');
+    group.label = label;
+    for (const s of names) group.appendChild(new Option(s));
+    $('sector').appendChild(group);
+  }
+  $('sector').onchange = e => { if (e.target.value) load(e.target.value); };
   load(list.includes('AFCONS') ? 'AFCONS' : list[0]);
 }).catch(() => $('info').textContent = 'Stock list not found. Run the workflow first.');
 const themes = {
+  Terminal: ['#000000','#ffb000','#121212','#2b2b2b','#ff9e1b','#00d25b','#ff433d','#c8901a'],
   Dark: ['#131722','#d1d4dc','#2a2e39','#2a2e39','#5b8cff','#26a69a','#ef5350','#9598a1'],
   Light: ['#ffffff','#131722','#eef0f3','#e0e3eb','#2962ff','#089981','#f23645','#60646f'],
   Black: ['#000000','#e0e0e0','#1c1c1c','#1c1c1c','#ffb300','#00e676','#ff5252','#8a8a8a'],
   Ocean: ['#0b2239','#dbeafe','#15395c','#15395c','#4dd0e1','#4dd0a1','#ff8a65','#8fb3d1']
 };
 function setTheme(name) {
-  if (!themes[name]) name = 'Dark';
+  if (!themes[name]) name = 'Terminal';
   ['bg','fg','panel','grid','accent','up','down','muted'].forEach((k,i) => document.documentElement.style.setProperty('--'+k, themes[name][i]));
   $('theme').value = name;
-  try { localStorage.setItem('theme', name); } catch {}
+  try { localStorage.setItem('look', name); } catch {}
 }
 $('theme').onchange = e => setTheme(e.target.value);
 for (const [id, k] of [['color','c'],['width','w'],['dash','dash']]) $(id).onchange = () => {
@@ -385,8 +427,8 @@ for (const [id, k] of [['color','c'],['width','w'],['dash','dash']]) $(id).oncha
   drawings[selected][k] = $(id).value;
   store(); draw();
 };
-let savedTheme = 'Dark';
-try { savedTheme = localStorage.getItem('theme') || 'Dark'; } catch {}
+let savedTheme = 'Terminal';
+try { savedTheme = localStorage.getItem('look') || 'Terminal'; } catch {}
 setTheme(savedTheme);
 indicatorButtons();
 window.onresize = draw;
