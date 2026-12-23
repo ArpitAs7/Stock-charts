@@ -5,15 +5,18 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Stock chart</title>
 <style>
-body{margin:0;padding:12px;background:#131722;color:#d1d4dc;font-family:system-ui,sans-serif;color-scheme:dark}
+:root{--bg:#131722;--fg:#d1d4dc;--panel:#2a2e39;--grid:#2a2e39;--accent:#5b8cff;--up:#26a69a;--down:#ef5350;--muted:#9598a1}
+body{margin:0;padding:12px;background:var(--bg);color:var(--fg);font-family:system-ui,sans-serif;color-scheme:light dark}
 h1{font-size:1.1rem;margin:0 0 6px}
 .bar{display:flex;flex-wrap:wrap;gap:4px;margin:6px 0}
 button{background:none;border:0;color:inherit;font:inherit;padding:6px 10px;border-radius:4px}
-button[aria-pressed=true]{background:#2a2e39;color:#5b8cff}
+button[aria-pressed=true]{background:var(--panel);color:var(--accent)}
+select{font:inherit;background:var(--panel);color:var(--fg);border:0;border-radius:4px;padding:6px}
 #info{font-size:.8rem;min-height:2.4em;margin:0}
 svg{display:block;width:100%;touch-action:pan-y}
-text{fill:#9598a1;font-size:11px}
-input{width:100%;box-sizing:border-box;padding:10px;font:inherit;background:#2a2e39;color:inherit;border:0;border-radius:6px;margin-bottom:8px}
+text{fill:var(--muted);font-size:11px}
+input{width:100%;box-sizing:border-box;padding:10px;font:inherit;background:var(--panel);color:inherit;border:0;border-radius:6px;margin-bottom:8px}
+input[type=color]{width:44px;height:32px;padding:2px;margin:0}
 </style>
 </head>
 <body>
@@ -21,6 +24,12 @@ input{width:100%;box-sizing:border-box;padding:10px;font:inherit;background:#2a2
 <h1 id="title"></h1>
 <div class="bar" id="intervals"></div>
 <div class="bar" id="tools"></div>
+<div class="bar">
+<select id="theme" aria-label="Theme"><option>Dark</option><option>Light</option><option>Black</option><option>Ocean</option></select>
+<input type="color" id="color" value="#5b8cff" aria-label="Line colour">
+<select id="width" aria-label="Line width"><option value="1">Thin</option><option value="2" selected>Medium</option><option value="4">Thick</option></select>
+<select id="dash" aria-label="Line style"><option value="">Solid</option><option value="8 5">Dashed</option><option value="2 4">Dotted</option></select>
+</div>
 <p id="info"></p>
 <svg id="chart" role="img" aria-label="Candlestick chart"></svg>
 <div class="bar" id="ranges"></div>
@@ -63,10 +72,10 @@ function draw() {
     const step = R / Math.max(bars.length, 12), w = Math.max(1, step*0.7);
     for (let i = 0; i <= 4; i++) {
       const p = lo + (hi-lo)*i/4;
-      s += `<line x1="0" x2="${R}" y1="${y(p)}" y2="${y(p)}" stroke="#2a2e39"/><text x="${R+6}" y="${y(p)+4}">${p.toFixed(1)}</text>`;
+      s += `<line x1="0" x2="${R}" y1="${y(p)}" y2="${y(p)}" stroke="var(--grid)"/><text x="${R+6}" y="${y(p)+4}">${p.toFixed(1)}</text>`;
     }
     bars.forEach((b,i) => {
-      const x = step*(i+0.5), color = b.c >= b.o ? '#26a69a' : '#ef5350', vh = b.v/vmax*60;
+      const x = step*(i+0.5), color = b.c >= b.o ? 'var(--up)' : 'var(--down)', vh = b.v/vmax*60;
       s += `<line x1="${x}" x2="${x}" y1="${y(b.h)}" y2="${y(b.l)}" stroke="${color}"/><rect x="${x-w/2}" y="${y(Math.max(b.o,b.c))}" width="${w}" height="${Math.max(1, Math.abs(y(b.o)-y(b.c)))}" fill="${color}"/><rect x="${x-w/2}" y="${360-vh}" width="${w}" height="${vh}" fill="${color}" opacity=".5"/>`;
     });
     s += `<text x="0" y="376">${bars[0].date}</text><text x="${step*bars.length}" y="376" text-anchor="end">${bars[bars.length-1].date}</text><line id="cross" y1="0" y2="360" stroke="#787b86" stroke-dasharray="4" visibility="hidden"/>`;
@@ -85,24 +94,60 @@ function draw() {
       else if (i < 0) i = n-1;
       return step*(i+0.5);
     };
+    const hits = [];
     s += `<svg width="${R}" height="360">`;
-    for (const d of drawings) s += d.length === 1
-      ? `<line x1="0" x2="${R}" y1="${y(d[0].p)}" y2="${y(d[0].p)}" stroke="#ffb300" stroke-width="1.5"/>`
-      : `<line x1="${X(d[0].t)}" y1="${y(d[0].p)}" x2="${X(d[1].t)}" y2="${y(d[1].p)}" stroke="#5b8cff" stroke-width="2"/>`;
-    if (first) s += `<circle cx="${X(first.t)}" cy="${y(first.p)}" r="4" fill="#5b8cff"/>`;
+    drawings.forEach((d, i) => {
+      const [p, q] = d.pts, sel = i === selected;
+      const line = (x1,y1,x2,y2) => {
+        hits.push({i,x1,y1,x2,y2});
+        s += `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${d.c}" stroke-width="${sel ? +d.w+2 : d.w}" stroke-dasharray="${d.dash}"/>`;
+      };
+      const x1 = X(p.t), y1 = y(p.p), x2 = q && X(q.t), y2 = q && y(q.p);
+      if (d.k === 'h') line(0,y1,R,y1);
+      else if (d.k === 'v') line(x1,0,x1,360);
+      else if (d.k === 't') line(x1,y1,x2,y2);
+      else if (d.k === 'r') {
+        const f = x2 === x1 ? 1 : Math.max(1, ((x2 > x1 ? R : 0) - x1) / (x2-x1));
+        line(x1,y1,x1+(x2-x1)*f,y1+(y2-y1)*f);
+      }
+      else if (d.k === 'b') { line(x1,y1,x2,y1); line(x2,y1,x2,y2); line(x2,y2,x1,y2); line(x1,y2,x1,y1); }
+      else for (const r of [0,.236,.382,.5,.618,.786,1]) {
+        const price = q.p + (p.p-q.p)*r;
+        line(Math.min(x1,x2),y(price),R,y(price));
+        s += `<text x="${Math.max(0, Math.min(x1,x2))}" y="${y(price)-2}">${r} (${price.toFixed(1)})</text>`;
+      }
+      if (sel) for (const [cx,cy] of d.k === 'h' ? [[R/2,y1]] : d.k === 'v' ? [[x1,140]] : [[x1,y1],[x2,y2]])
+        s += `<circle cx="${cx}" cy="${cy}" r="5" fill="var(--bg)" stroke="${d.c}" stroke-width="2"/>`;
+    });
+    if (first) s += `<circle cx="${X(first.t)}" cy="${y(first.p)}" r="4" fill="var(--accent)"/>`;
     s += '</svg>';
     const move = $('chart').onpointermove;
     $('chart').onpointerdown = e => {
       move(e);
-      if (!tool) return;
       const box = $('chart').getBoundingClientRect();
       const px = (e.clientX-box.left)/box.width*W, py = (e.clientY-box.top)/box.height*H;
       if (px > R || py > 285) return;
+      if (!tool) {
+        let best = 14, found = -1;
+        for (const g of hits) {
+          const dx = g.x2-g.x1, dy = g.y2-g.y1;
+          const u = Math.max(0, Math.min(1, ((px-g.x1)*dx + (py-g.y1)*dy) / (dx*dx+dy*dy || 1)));
+          const dist = Math.hypot(px-g.x1-u*dx, py-g.y1-u*dy);
+          if (dist < best) { best = dist; found = g.i; }
+        }
+        if (found !== selected) {
+          selected = found;
+          if (found >= 0) for (const [id, k] of [['color','c'],['width','w'],['dash','dash']]) $(id).value = drawings[found][k];
+          draw();
+        }
+        return;
+      }
       const i = Math.max(0, Math.min(n-1, Math.floor(px/step)));
       const point = {t: times[i], p: lo + (280-py)/270*(hi-lo)};
-      if (tool === 'h') drawings.push([point]);
+      const add = pts => drawings.push({k: tool, pts, c: $('color').value, w: $('width').value, dash: $('dash').value});
+      if (tool === 'h' || tool === 'v') add([point]);
       else if (!first) first = point;
-      else { drawings.push([first, point]); first = null; }
+      else { add([first, point]); first = null; }
       store(); draw();
     };
   }
@@ -121,10 +166,16 @@ function buttons(id, list, current, pick) {
   }
 }
 function controls() {
-  buttons('tools', [['Cursor',''],['Trend line','t'],['H-line','h'],['Undo','u'],['Clear','c']], tool, v => {
-    if (v === 'u') { if (first) first = null; else drawings.pop(); store(); }
-    else if (v === 'c') { drawings = []; first = null; store(); }
+  buttons('tools', [['Cursor',''],['Trend','t'],['Ray','r'],['H-line','h'],['V-line','v'],['Box','b'],['Fib','f'],['Delete','x'],['Undo','u'],['Clear all','c']], tool, v => {
+    if (v === 'x') {
+      if (selected >= 0) drawings.splice(selected, 1);
+      else $('info').textContent = 'Use Cursor and tap a line first.';
+    }
+    else if (v === 'u') { if (first) first = null; else drawings.pop(); }
+    else if (v === 'c') { drawings = []; first = null; }
     else { tool = v; first = null; }
+    selected = -1;
+    store();
     $('chart').style.touchAction = tool ? 'none' : 'pan-y';
   });
   buttons('intervals', [['1D','D'],['1W','W'],['1M','M']], interval, v => interval = v);
@@ -133,8 +184,8 @@ function controls() {
 
 let symbols = [], tool = '', first = null;
 const key = () => 'draw:' + symbol;
-const stored = () => { try { return JSON.parse(localStorage.getItem(key())) || []; } catch { return []; } };
-let drawings = [];
+const stored = () => { try { return (JSON.parse(localStorage.getItem(key())) || []).map(d => Array.isArray(d) ? {k: d.length === 1 ? 'h' : 't', pts: d, c: d.length === 1 ? '#ffb300' : '#5b8cff', w: 2, dash: ''} : d); } catch { return []; } };
+let drawings = [], selected = -1;
 const store = () => { try { localStorage.setItem(key(), JSON.stringify(drawings)); } catch {} };
 async function load(name) {
   try {
@@ -142,7 +193,7 @@ async function load(name) {
     if (!res.ok) throw new Error();
     data = await res.json();
     symbol = name;
-    drawings = stored(); first = null;
+    drawings = stored(); first = null; selected = -1;
     draw();
   } catch { $('info').textContent = 'Could not load ' + name + '. Try again.'; }
 }
@@ -156,6 +207,27 @@ fetch('symbols.json').then(r => r.json()).then(list => {
   for (const s of list) $('list').appendChild(new Option(s));
   load(list.includes('AFCONS') ? 'AFCONS' : list[0]);
 }).catch(() => $('info').textContent = 'Stock list not found. Run the workflow first.');
+const themes = {
+  Dark: ['#131722','#d1d4dc','#2a2e39','#2a2e39','#5b8cff','#26a69a','#ef5350','#9598a1'],
+  Light: ['#ffffff','#131722','#eef0f3','#e0e3eb','#2962ff','#089981','#f23645','#60646f'],
+  Black: ['#000000','#e0e0e0','#1c1c1c','#1c1c1c','#ffb300','#00e676','#ff5252','#8a8a8a'],
+  Ocean: ['#0b2239','#dbeafe','#15395c','#15395c','#4dd0e1','#4dd0a1','#ff8a65','#8fb3d1']
+};
+function setTheme(name) {
+  if (!themes[name]) name = 'Dark';
+  ['bg','fg','panel','grid','accent','up','down','muted'].forEach((k,i) => document.documentElement.style.setProperty('--'+k, themes[name][i]));
+  $('theme').value = name;
+  try { localStorage.setItem('theme', name); } catch {}
+}
+$('theme').onchange = e => setTheme(e.target.value);
+for (const [id, k] of [['color','c'],['width','w'],['dash','dash']]) $(id).onchange = () => {
+  if (selected < 0) return;
+  drawings[selected][k] = $(id).value;
+  store(); draw();
+};
+let savedTheme = 'Dark';
+try { savedTheme = localStorage.getItem('theme') || 'Dark'; } catch {}
+setTheme(savedTheme);
 window.onresize = draw;
 controls();
 draw();
